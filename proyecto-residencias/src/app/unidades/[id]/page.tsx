@@ -33,6 +33,7 @@ import {
 } from '@/services/api';
 import { mensajeDeError, nombreUsuario, useAviso, useDatos, useUsuario } from '@/lib/hooks';
 import { ESTADOS_UNIDAD, claseEstadoUnidad, formatearFecha, indiceEstado, siguienteEstado, situacionRetiro } from '@/lib/constantes';
+import { avisoAnioNoCoincide, revisarVIN } from '@/lib/vin';
 import { pendientesParaAvanzar, resumir, tareasDeFase } from '@/lib/fases';
 import type { EstadoUnidad, Unidad } from '@/types/supabase';
 import FormularioUnidad from '@/components/FormularioUnidad';
@@ -88,6 +89,9 @@ function Expediente() {
   }
 
   const enPT = !!unidad.pt_fecha;
+  const revisionVIN = unidad.vin ? revisarVIN(unidad.vin) : null;
+  const avisoVIN = revisionVIN && !revisionVIN.valido ? revisionVIN.errores.join(' ') : revisionVIN?.avisoAnio ?? null;
+  const avisoAnio = avisoAnioNoCoincide(unidad.vin, unidad.anio_modelo);
   const resumen = resumir(fotos, inventarios, etiquetas);
   const tareas = tareasDeFase(unidad, resumen);
   const faltan = pendientesParaAvanzar(tareas);
@@ -331,8 +335,13 @@ function Expediente() {
           <dl className="space-y-2.5 text-sm">
             {[
               ['VIN', unidad.vin],
-              ['Modelo', unidad.modelo],
-              ['Cliente / Aseguradora', unidad.cliente_aseguradora],
+              ['Año modelo', unidad.anio_modelo?.toString()],
+              ['Marca / tipo', unidad.modelo],
+              ['Color', unidad.color],
+              ['Placa', unidad.placa],
+              ['Cliente', unidad.cliente_aseguradora],
+              ['Aseguradora', unidad.aseguradora],
+              ['Siniestro', unidad.siniestro],
               ['Tipo de golpe', unidad.tipo_golpe],
               ['Responsable', unidad.responsable_asignado],
               ['Ingreso', formatearFecha(unidad.fecha_ingreso)],
@@ -340,10 +349,18 @@ function Expediente() {
             ].map(([etiqueta, valor]) => (
               <div key={etiqueta} className="flex justify-between gap-4">
                 <dt className="text-slate-500">{etiqueta}</dt>
-                <dd className={`text-right font-medium ${valor && valor !== '—' ? 'text-slate-900' : 'text-slate-300'}`}>{valor || '—'}</dd>
+                <dd className={`text-right font-medium ${etiqueta === 'VIN' ? 'font-mono' : ''} ${valor && valor !== '—' ? 'text-slate-900' : 'text-slate-300'}`}>{valor || '—'}</dd>
               </div>
             ))}
           </dl>
+          {/* Solo avisa: los datos ya capturados no se cambian solos. */}
+          {(avisoVIN || avisoAnio) && (
+            <div className="mt-4 space-y-1 rounded-xl bg-amber-50 p-3 text-xs text-amber-800 ring-1 ring-amber-200">
+              {avisoVIN && <p>VIN: {avisoVIN}</p>}
+              {avisoAnio && <p>{avisoAnio}</p>}
+              <button onClick={() => setEditando(true)} className="font-semibold underline">Corregir</button>
+            </div>
+          )}
         </Tarjeta>
 
         <Tarjeta titulo={`QR (${etiquetas.length})`} icono={QrCode}>

@@ -42,6 +42,12 @@ export type Unidad = {
   fecha_ingreso: string; // ISO date
   fecha_compromiso: string | null; // ISO date
   responsable_asignado: string | null;
+  /** Año modelo (se sugiere con el carácter 10 del VIN; ver src/lib/vin.ts). */
+  anio_modelo: number | null;
+  siniestro: string | null;
+  aseguradora: string | null;
+  placa: string | null;
+  color: string | null;
   estado_unidad: EstadoUnidad;
   /** Pérdida total: si tiene fecha, la unidad está en el apartado PT. */
   pt_fecha: string | null;
@@ -60,6 +66,11 @@ export type UnidadInsert = {
   fecha_ingreso?: string;
   fecha_compromiso?: string | null;
   responsable_asignado?: string | null;
+  anio_modelo?: number | null;
+  siniestro?: string | null;
+  aseguradora?: string | null;
+  placa?: string | null;
+  color?: string | null;
   estado_unidad?: EstadoUnidad;
   pt_fecha?: string | null;
   pt_motivo?: string | null;

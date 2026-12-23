@@ -115,7 +115,7 @@ function ListaUnidades() {
     (u) =>
       (!filtroEstado || u.estado_unidad === filtroEstado) &&
       (!texto ||
-        [u.unidad_eco, u.vin, u.modelo, u.cliente_aseguradora, u.responsable_asignado].some((v) => v?.toLowerCase().includes(texto)))
+        [u.unidad_eco, u.vin, u.modelo, u.cliente_aseguradora, u.aseguradora, u.siniestro, u.placa, u.responsable_asignado].some((v) => v?.toLowerCase().includes(texto)))
   );
 
   return (
@@ -158,7 +158,7 @@ function ListaUnidades() {
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
             <div className="relative lg:w-80">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar cono, VIN, cliente…" className={`${claseInput} pl-10`} />
+              <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar cono, VIN, placa, siniestro…" className={`${claseInput} pl-10`} />
             </div>
             <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:px-0">
               <button

@@ -22,6 +22,12 @@ create table if not exists public.unidades (
   fecha_ingreso        date not null default current_date,
   fecha_compromiso     date,
   responsable_asignado text,
+  -- Datos para la ficha de reparación (migración 004)
+  anio_modelo          smallint constraint unidades_anio_modelo_check check (anio_modelo between 1980 and 2100),
+  siniestro            text,
+  aseguradora          text,
+  placa                text,
+  color                text,
   estado_unidad        text not null default 'Ingreso'
     constraint unidades_estado_unidad_check
     check (estado_unidad in ('Ingreso','Espera de Liberación','Proceso','Control de Calidad','Entrega')),

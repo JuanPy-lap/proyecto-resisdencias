@@ -29,7 +29,11 @@ export default function HojaInventario({ unidad, guardado }: { unidad: Unidad; g
   const [datos, setDatos] = useState<DatosHoja>(
     guardado?.datos_hoja ?? {
       cliente: unidad.cliente_aseguradora ?? '',
-      modelo: unidad.modelo ?? '',
+      cia: unidad.aseguradora ?? '',
+      marca: unidad.modelo ?? '',
+      modelo: unidad.anio_modelo?.toString() ?? '',
+      placas: unidad.placa ?? '',
+      color: unidad.color ?? '',
       numero_serie: unidad.vin ?? '',
     }
   );
