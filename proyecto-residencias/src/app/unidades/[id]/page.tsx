@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Circle,
   ClipboardList,
+  FileSignature,
   Hourglass,
   ImageIcon,
   Loader2,
@@ -18,25 +19,26 @@ import {
   PartyPopper,
   Pencil,
   QrCode,
-  RotateCcw,
   Truck,
 } from 'lucide-react';
 import {
   avanzarFase,
+  getDocumentos,
   getEtiquetasQR,
   getFotografiasPorUnidad,
   getHistorialEstados,
   getInventarios,
+  getMovimientosBaja,
   getUnidad,
-  marcarPerdidaTotal,
-  restaurarUnidad,
 } from '@/services/api';
-import { mensajeDeError, nombreUsuario, useAviso, useDatos, useUsuario } from '@/lib/hooks';
+import { mensajeDeError, useAviso, useDatos } from '@/lib/hooks';
 import { ESTADOS_UNIDAD, claseEstadoUnidad, formatearFecha, indiceEstado, siguienteEstado, situacionRetiro } from '@/lib/constantes';
 import { avisoAnioNoCoincide, revisarVIN } from '@/lib/vin';
 import { pendientesParaAvanzar, resumir, tareasDeFase } from '@/lib/fases';
-import type { EstadoUnidad, Unidad } from '@/types/supabase';
+import type { Unidad } from '@/types/supabase';
 import FormularioUnidad from '@/components/FormularioUnidad';
+import ChecklistDocumental from '@/components/ChecklistDocumental';
+import PanelBaja, { estadoBaja } from '@/components/PanelBaja';
 import { nombreUbicacion } from '@/lib/plano';
 import { Aviso, AvisoConfiguracion, Cargando, ErrorCarga, Insignia, Pagina, Tarjeta, Vacio, claseBotonAcento, claseBotonSecundario } from '@/components/ui';
 
@@ -46,26 +48,28 @@ const MENSAJES_HECHO: Record<string, string> = {
   qr: 'QR actualizados.',
 };
 
-/** Fases en las que la unidad todavía no se libera y puede irse a pérdida total. */
-const FASES_PT: EstadoUnidad[] = ['Ingreso', 'Espera de Liberación'];
-
 const claseBotonCabecera =
   'inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-white/15';
 
 function Expediente() {
   const { id } = useParams<{ id: string }>();
   const params = useSearchParams();
-  const usuario = useUsuario();
   const aviso = useAviso();
   const [confirmar, setConfirmar] = useState(false);
   const [avanzando, setAvanzando] = useState(false);
   const [editando, setEditando] = useState(false);
-  const [formPT, setFormPT] = useState(false);
-  const [motivoPT, setMotivoPT] = useState('');
-  const [procesandoPT, setProcesandoPT] = useState(false);
 
   const { datos, setDatos, error, cargando, recargar } = useDatos(
-    () => Promise.all([getUnidad(id), getFotografiasPorUnidad(id), getInventarios(id), getEtiquetasQR(id), getHistorialEstados(id)]),
+    () =>
+      Promise.all([
+        getUnidad(id),
+        getFotografiasPorUnidad(id),
+        getInventarios(id),
+        getEtiquetasQR(id),
+        getHistorialEstados(id),
+        getDocumentos(id),
+        getMovimientosBaja(id),
+      ]),
     id
   );
 
@@ -79,7 +83,7 @@ function Expediente() {
     );
   }
 
-  const [unidad, fotos, inventarios, etiquetas, historial] = datos;
+  const [unidad, fotos, inventarios, etiquetas, historial, documentos, movimientos] = datos;
   if (!unidad) {
     return (
       <Pagina>
@@ -88,11 +92,13 @@ function Expediente() {
     );
   }
 
-  const enPT = !!unidad.pt_fecha;
+  const fuera = estadoBaja(unidad);
+  // Liberada = ya pasó a Proceso (requiere el costo-beneficio firmado).
+  const liberada = !fuera && indiceEstado(unidad.estado_unidad) >= indiceEstado('Proceso');
   const revisionVIN = unidad.vin ? revisarVIN(unidad.vin) : null;
   const avisoVIN = revisionVIN && !revisionVIN.valido ? revisionVIN.errores.join(' ') : revisionVIN?.avisoAnio ?? null;
   const avisoAnio = avisoAnioNoCoincide(unidad.vin, unidad.anio_modelo);
-  const resumen = resumir(fotos, inventarios, etiquetas);
+  const resumen = resumir(fotos, inventarios, etiquetas, documentos);
   const tareas = tareasDeFase(unidad, resumen);
   const faltan = pendientesParaAvanzar(tareas);
   const siguiente = siguienteEstado(unidad.estado_unidad);
@@ -103,14 +109,24 @@ function Expediente() {
   const fechaDeFase = (estado: string) => [...historial].reverse().find((h) => h.estado === estado);
   const qrColocados = etiquetas.filter((q) => q.estado === 'Colocada').length;
 
-  const actualizarUnidad = (u: Unidad) => setDatos([u, fotos, inventarios, etiquetas, historial]);
+  const actualizarUnidad = (u: Unidad) => setDatos([u, fotos, inventarios, etiquetas, historial, documentos, movimientos]);
+
+  const recargarDocumentos = async () => {
+    const nuevos = await getDocumentos(unidad.id);
+    setDatos((d) => (d ? [d[0], d[1], d[2], d[3], d[4], nuevos, d[6]] : d));
+  };
+
+  const cambioDeBaja = async (u: Unidad) => {
+    const nuevos = await getMovimientosBaja(unidad.id);
+    setDatos((d) => (d ? [u, d[1], d[2], d[3], d[4], d[5], nuevos] : d));
+  };
 
   const avanzar = async () => {
     setAvanzando(true);
     try {
       const actualizada = await avanzarFase(unidad);
       const nuevoHistorial = await getHistorialEstados(unidad.id);
-      setDatos([actualizada, fotos, inventarios, etiquetas, nuevoHistorial]);
+      setDatos([actualizada, fotos, inventarios, etiquetas, nuevoHistorial, documentos, movimientos]);
       setConfirmar(false);
       aviso.exito(`${unidad.unidad_eco} pasó a «${actualizada.estado_unidad}».`);
     } catch (err) {
@@ -120,35 +136,10 @@ function Expediente() {
     }
   };
 
-  const mandarAPT = async () => {
-    setProcesandoPT(true);
-    try {
-      actualizarUnidad(await marcarPerdidaTotal(unidad.id, motivoPT.trim() || null, nombreUsuario(usuario)));
-      setFormPT(false);
-      aviso.exito(`${unidad.unidad_eco} se movió a Pérdida total (PT).`);
-    } catch (err) {
-      aviso.error(mensajeDeError(err));
-    } finally {
-      setProcesandoPT(false);
-    }
-  };
-
-  const restaurar = async () => {
-    setProcesandoPT(true);
-    try {
-      actualizarUnidad(await restaurarUnidad(unidad.id));
-      aviso.exito(`${unidad.unidad_eco} regresó a Unidades.`);
-    } catch (err) {
-      aviso.error(mensajeDeError(err));
-    } finally {
-      setProcesandoPT(false);
-    }
-  };
-
   return (
     <Pagina>
-      <Link href={enPT ? '/unidades?vista=pt' : '/unidades'} className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-slate-900">
-        <ArrowLeft className="h-4 w-4" /> {enPT ? 'Pérdida total (PT)' : 'Unidades'}
+      <Link href={fuera ? '/unidades?vista=pt' : '/unidades'} className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-slate-900">
+        <ArrowLeft className="h-4 w-4" /> {fuera ? 'Bajas y PT' : 'Unidades'}
       </Link>
 
       {hecho && MENSAJES_HECHO[hecho] && (
@@ -161,8 +152,8 @@ function Expediente() {
       <section className="overflow-hidden rounded-3xl bg-slate-950 text-white shadow-xl">
         <div className="flex flex-col gap-5 p-6 sm:p-8 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-4">
-            <span className={`grid h-14 w-14 shrink-0 place-items-center rounded-2xl ${enPT ? 'bg-red-600 text-white' : 'bg-amber-500 text-slate-950'}`}>
-              {enPT ? <Archive className="h-7 w-7" /> : <Truck className="h-7 w-7" />}
+            <span className={`grid h-14 w-14 shrink-0 place-items-center rounded-2xl ${fuera ? 'bg-red-600 text-white' : 'bg-amber-500 text-slate-950'}`}>
+              {fuera ? <Archive className="h-7 w-7" /> : <Truck className="h-7 w-7" />}
             </span>
             <div className="min-w-0">
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-400">Cono</p>
@@ -170,7 +161,7 @@ function Expediente() {
               <p className="truncate text-sm text-slate-400">{[unidad.modelo, unidad.cliente_aseguradora, unidad.tipo_golpe].filter(Boolean).join(' · ') || 'Sin datos adicionales'}</p>
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-2 sm:flex">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <button onClick={() => setEditando(true)} className={claseBotonCabecera}>
               <Pencil className="h-4 w-4" /> <span>Editar<span className="hidden sm:inline"> datos</span></span>
             </button>
@@ -186,6 +177,15 @@ function Expediente() {
             <Link href={`/unidades/${unidad.id}/fotos`} className={claseBotonCabecera}>
               <ImageIcon className="h-4 w-4" /> Fotos ({fotos.length})
             </Link>
+            {liberada ? (
+              <Link href={`/unidades/${unidad.id}/ficha`} className={`${claseBotonCabecera} bg-amber-500! text-slate-950! ring-amber-400! hover:bg-amber-400!`}>
+                <FileSignature className="h-4 w-4" /> Fichas de reparación
+              </Link>
+            ) : (
+              <span className={`${claseBotonCabecera} cursor-not-allowed opacity-40`} title="Disponible cuando la unidad esté liberada">
+                <FileSignature className="h-4 w-4" /> Fichas de reparación
+              </span>
+            )}
           </div>
         </div>
         <div className="overflow-x-auto border-t border-white/10 bg-white/[0.03] px-6 py-5 sm:px-8">
@@ -211,19 +211,9 @@ function Expediente() {
         </div>
       </section>
 
-      {enPT ? (
-        /* Unidad en pérdida total: sin acciones de fase */
-        <div className="flex flex-col gap-4 rounded-2xl bg-red-50 p-5 ring-1 ring-red-200 sm:flex-row sm:items-center">
-          <Archive className="h-8 w-8 shrink-0 text-red-600" />
-          <div className="flex-1 text-sm text-red-900">
-            <p className="font-bold">Pérdida total (PT) desde el {formatearFecha(unidad.pt_fecha, true)}{unidad.pt_registrado_por ? ` · ${unidad.pt_registrado_por}` : ''}</p>
-            {unidad.pt_motivo && <p className="mt-1">«{unidad.pt_motivo}»</p>}
-            <p className="mt-1 text-xs text-red-700">No aparece en Unidades. Su inventario y fotos se conservan.</p>
-          </div>
-          <button onClick={restaurar} disabled={procesandoPT} className={claseBotonSecundario}>
-            {procesandoPT ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Regresar a Unidades
-          </button>
-        </div>
+      {fuera ? (
+        /* Unidad de baja o en PT: sin acciones de fase */
+        <PanelBaja unidad={unidad} movimientos={movimientos} qrColocados={qrColocados} alCambiar={cambioDeBaja} avisar={aviso} />
       ) : (
         /* Fase actual: lo que hay que hacer ahora */
         <Tarjeta className="ring-2 ring-amber-400">
@@ -242,13 +232,14 @@ function Expediente() {
                 <PartyPopper className="h-6 w-6" />
                 <p className="text-sm font-medium">Unidad entregada el {formatearFecha(fechaDeFase('Entrega')?.created_at)}. El expediente queda cerrado.</p>
               </div>
-            ) : unidad.estado_unidad === 'Espera de Liberación' ? (
-              <div className="flex items-center gap-3 rounded-xl bg-violet-50 p-4 text-violet-800 ring-1 ring-violet-200">
-                <Hourglass className="h-6 w-6 shrink-0" />
-                <p className="text-sm">Esperando que la aseguradora libere la reparación. Cuando llegue la liberación, registra el inicio del proceso.</p>
-              </div>
             ) : (
               <ol className="space-y-2">
+                {unidad.estado_unidad === 'Espera de Liberación' && (
+                  <li className="flex items-center gap-3 rounded-xl bg-violet-50 p-4 text-violet-800 ring-1 ring-violet-200">
+                    <Hourglass className="h-6 w-6 shrink-0" />
+                    <p className="text-sm">La unidad queda liberada cuando las 7 áreas firman el costo-beneficio. Regístralo en el checklist documental y luego inicia el proceso.</p>
+                  </li>
+                )}
                 {tareas.map((t) => (
                   <li key={t.clave} className={`flex flex-col gap-3 rounded-xl p-3 ring-1 sm:flex-row sm:items-center ${t.hecha ? 'bg-emerald-50/60 ring-emerald-200' : 'bg-white ring-slate-200'}`}>
                     <div className="flex flex-1 items-center gap-3">
@@ -294,33 +285,15 @@ function Expediente() {
               </div>
             )}
 
-            {/* Unidades que no se liberan: pérdida total */}
-            {FASES_PT.includes(unidad.estado_unidad) && (
-              <div className="border-t border-slate-100 pt-4">
-                {formPT ? (
-                  <div className="space-y-3 rounded-xl bg-red-50 p-4 ring-1 ring-red-200">
-                    <p className="text-sm text-red-900">
-                      <strong>{unidad.unidad_eco}</strong> saldrá de Unidades y quedará en el apartado <strong>Pérdida total (PT)</strong> con su inventario y fotos.
-                      {qrColocados > 0 && ` Ojo: tiene ${qrColocados} QR colocado(s) que se deben retirar.`}
-                    </p>
-                    <textarea rows={2} value={motivoPT} onChange={(e) => setMotivoPT(e.target.value)} placeholder="Motivo (opcional): p. ej. aseguradora la declaró pérdida total" className="w-full rounded-xl border-0 bg-white px-3 py-2 text-sm ring-1 ring-red-200 focus:outline-none focus:ring-2 focus:ring-red-400" />
-                    <div className="flex gap-2">
-                      <button onClick={() => setFormPT(false)} className={claseBotonSecundario}>Cancelar</button>
-                      <button onClick={mandarAPT} disabled={procesandoPT} className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50">
-                        {procesandoPT ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />} Mandar a PT
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button onClick={() => setFormPT(true)} className="inline-flex items-center gap-1.5 text-sm font-semibold text-red-600 hover:text-red-700 hover:underline">
-                    <Archive className="h-4 w-4" /> No se liberó: mandar a pérdida total (PT)
-                  </button>
-                )}
-              </div>
-            )}
+            {/* Baja o PT en cualquier etapa (con justificación y supervisor) */}
+            <div className="border-t border-slate-100 pt-4">
+              <PanelBaja unidad={unidad} movimientos={movimientos} qrColocados={qrColocados} alCambiar={cambioDeBaja} avisar={aviso} />
+            </div>
           </div>
         </Tarjeta>
       )}
+
+      <ChecklistDocumental unidad={unidad} documentos={documentos} alCambiar={recargarDocumentos} avisar={aviso} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Tarjeta

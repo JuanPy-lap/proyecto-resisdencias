@@ -1,4 +1,7 @@
-import type { EstadoUnidad, EtapaFoto, Unidad } from '@/types/supabase';
+import type { DocumentoUnidad, EstadoUnidad, EtapaFoto, TipoDocumento, Unidad } from '@/types/supabase';
+import { PASOS_DOCUMENTO, infoDocumento, pasosHechos } from '@/lib/documentos';
+
+type DocResumen = Pick<DocumentoUnidad, 'tipo' | 'firmado_at' | 'escaneado_at' | 'cargado_sistema_at' | 'cargado_z_at'>;
 
 /** Conteos de lo que ya se capturó para una unidad. */
 export type ResumenUnidad = {
@@ -6,6 +9,7 @@ export type ResumenUnidad = {
   inventarios: number;
   qrColocados: number;
   qrTotal: number;
+  documentos: DocResumen[];
 };
 
 export type Tarea = {
@@ -24,12 +28,14 @@ export const RESUMEN_VACIO: ResumenUnidad = {
   inventarios: 0,
   qrColocados: 0,
   qrTotal: 0,
+  documentos: [],
 };
 
 export function resumir(
   fotos: { etapa: EtapaFoto }[],
   inventarios: unknown[],
-  etiquetas: { estado: string }[]
+  etiquetas: { estado: string }[],
+  documentos: DocResumen[] = []
 ): ResumenUnidad {
   const conteo = { Ingreso: 0, Proceso: 0, Terminado: 0 };
   fotos.forEach((f) => conteo[f.etapa]++);
@@ -38,6 +44,7 @@ export function resumir(
     inventarios: inventarios.length,
     qrColocados: etiquetas.filter((q) => q.estado === 'Colocada').length,
     qrTotal: etiquetas.length,
+    documentos,
   };
 }
 
@@ -54,6 +61,23 @@ export function tareasDeFase(unidad: Pick<Unidad, 'id' | 'estado_unidad'>, r: Re
     accion: r.fotos[etapa] ? 'Agregar fotos' : 'Tomar fotos',
   });
 
+  // Documento del checklist: la tarea se cumple con la firma; el resto de los
+  // pasos (escaneo, sistema, carpeta Z) se ve en el checklist y en "con faltantes".
+  const documento = (tipo: TipoDocumento, obligatoria: boolean): Tarea => {
+    const doc = r.documentos.find((d) => d.tipo === tipo);
+    const info = infoDocumento(tipo);
+    const pasos = pasosHechos(doc);
+    return {
+      clave: `doc-${tipo}`,
+      titulo: tipo === 'costo_beneficio' ? 'Costo-beneficio firmado por las 7 áreas' : `${info.nombre} firmado`,
+      detalle: doc?.firmado_at ? `${pasos} de ${PASOS_DOCUMENTO.length} pasos del checklist` : info.descripcion,
+      hecha: !!doc?.firmado_at,
+      obligatoria,
+      href: `/unidades/${id}#documentos`,
+      accion: doc?.firmado_at ? 'Ver checklist' : 'Registrar',
+    };
+  };
+
   const porFase: Record<EstadoUnidad, Tarea[]> = {
     Ingreso: [
       {
@@ -66,9 +90,12 @@ export function tareasDeFase(unidad: Pick<Unidad, 'id' | 'estado_unidad'>, r: Re
         accion: 'Capturar inventario',
       },
       fotos('Ingreso', 'Fotos de ingreso'),
+      documento('inventario', false),
     ],
-    'Espera de Liberación': [],
+    // Sin las 7 firmas del costo-beneficio la unidad no se libera (también lo impide la BD).
+    'Espera de Liberación': [documento('costo_beneficio', true)],
     Proceso: [
+      documento('refacciones', false),
       {
         clave: 'qr',
         titulo: 'Colocar QR de rastreo',

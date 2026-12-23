@@ -31,3 +31,7 @@ export const supabase = createBrowserClient<Database>(
 // Nombre del bucket de Storage, centralizado aquí para no "hardcodear" el
 // string en varios archivos (si cambia el nombre del bucket, se edita 1 vez).
 export const BUCKET_FOTOS = 'fotos-tractocamiones';
+
+// Bucket PRIVADO de documentos firmados (costo-beneficio, inventario operativo,
+// refacciones): sus archivos solo se abren con enlaces temporales.
+export const BUCKET_DOCUMENTOS = 'documentos-unidad';

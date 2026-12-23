@@ -49,10 +49,16 @@ export type Unidad = {
   placa: string | null;
   color: string | null;
   estado_unidad: EstadoUnidad;
-  /** Pérdida total: si tiene fecha, la unidad está en el apartado PT. */
+  /** Pérdida total: si tiene fecha, la unidad está en el apartado PT. pt_motivo es la justificación. */
   pt_fecha: string | null;
   pt_motivo: string | null;
   pt_registrado_por: string | null;
+  pt_autorizo: string | null;
+  /** Baja: si tiene fecha, la unidad está dada de baja (migración 006). */
+  baja_fecha: string | null;
+  baja_justificacion: string | null;
+  baja_autorizo: string | null;
+  baja_registrado_por: string | null;
   created_at: string;
 };
 
@@ -78,6 +84,66 @@ export type UnidadInsert = {
 };
 
 export type UnidadUpdate = Partial<UnidadInsert>;
+
+// ---------------------------------------------------------------------------
+// Checklist documental (migración 005)
+// ---------------------------------------------------------------------------
+
+export type TipoDocumento = 'inventario' | 'costo_beneficio' | 'refacciones';
+/** Pasos de cada documento; cada uno guarda `<paso>_at` y `<paso>_por`. */
+export type PasoDocumento = 'firmado' | 'escaneado' | 'cargado_sistema' | 'cargado_z';
+
+export type DocumentoUnidad = {
+  id: string;
+  unidad_id: string;
+  tipo: TipoDocumento;
+  /** Áreas que ya firmaron (solo costo-beneficio). */
+  areas_firmadas: string[];
+  firmado_at: string | null;
+  firmado_por: string | null;
+  escaneado_at: string | null;
+  escaneado_por: string | null;
+  cargado_sistema_at: string | null;
+  cargado_sistema_por: string | null;
+  cargado_z_at: string | null;
+  cargado_z_por: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type DocumentoUnidadInsert = Pick<DocumentoUnidad, 'unidad_id' | 'tipo'> & Partial<Omit<DocumentoUnidad, 'id' | 'unidad_id' | 'tipo' | 'created_at' | 'updated_at'>>;
+
+export type ArchivoDocumento = {
+  id: string;
+  documento_id: string;
+  ruta_storage: string;
+  nombre: string;
+  mime: string;
+  peso_kb: number;
+  paginas: number | null;
+  origen: 'escaner' | 'archivo';
+  subido_por: string;
+  created_at: string;
+};
+export type ArchivoDocumentoInsert = Omit<ArchivoDocumento, 'id' | 'created_at' | 'paginas' | 'origen'> & {
+  paginas?: number | null;
+  origen?: 'escaner' | 'archivo';
+};
+
+export type DocumentoConArchivos = DocumentoUnidad & { archivos_documento: ArchivoDocumento[] };
+
+// ---------------------------------------------------------------------------
+// Bajas, PT y reactivaciones (migración 006)
+// ---------------------------------------------------------------------------
+
+export type MovimientoBaja = {
+  id: string;
+  unidad_id: string;
+  tipo: 'baja' | 'pt' | 'reactivacion';
+  justificacion: string;
+  autorizo: string | null;
+  registrado_por: string;
+  created_at: string;
+};
 
 // ---------------------------------------------------------------------------
 // historial_estados (lo llena el trigger de la BD; solo lectura desde la app)
@@ -261,6 +327,32 @@ export type Database = {
         Update: UnidadUpdate;
         Relationships: [];
       };
+      documentos_unidad: {
+        Row: DocumentoUnidad;
+        Insert: DocumentoUnidadInsert;
+        Update: Partial<DocumentoUnidadInsert>;
+        Relationships: [RelacionConUnidad<'documentos_unidad_unidad_id_fkey'>];
+      };
+      archivos_documento: {
+        Row: ArchivoDocumento;
+        Insert: ArchivoDocumentoInsert;
+        Update: Partial<ArchivoDocumentoInsert>;
+        Relationships: [
+          {
+            foreignKeyName: 'archivos_documento_documento_id_fkey';
+            columns: ['documento_id'];
+            isOneToOne: false;
+            referencedRelation: 'documentos_unidad';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      movimientos_baja: {
+        Row: MovimientoBaja;
+        Insert: Omit<MovimientoBaja, 'id' | 'created_at'>;
+        Update: Partial<Omit<MovimientoBaja, 'id'>>;
+        Relationships: [RelacionConUnidad<'movimientos_baja_unidad_id_fkey'>];
+      };
       historial_estados: {
         Row: HistorialEstado;
         Insert: Omit<HistorialEstado, 'id' | 'created_at'>;
@@ -301,7 +393,16 @@ export type Database = {
       };
     };
     Views: { [_ in never]: never };
-    Functions: { [_ in never]: never };
+    Functions: {
+      registrar_baja: {
+        Args: { p_unidad: string; p_tipo: 'baja' | 'pt'; p_justificacion: string; p_autorizo: string };
+        Returns: Unidad;
+      };
+      reactivar_unidad: {
+        Args: { p_unidad: string; p_justificacion: string };
+        Returns: Unidad;
+      };
+    };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };
   };

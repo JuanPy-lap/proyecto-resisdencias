@@ -1,4 +1,4 @@
-import { supabase, BUCKET_FOTOS } from '@/lib/supabase';
+import { supabase, BUCKET_FOTOS, BUCKET_DOCUMENTOS } from '@/lib/supabase';
 import type {
   Unidad,
   UnidadInsert,
@@ -17,6 +17,13 @@ import type {
   EtiquetaQRRastreoUpdate,
   EtiquetaQRConUnidad,
   HistorialEstado,
+  DocumentoConArchivos,
+  DocumentoUnidad,
+  DocumentoUnidadInsert,
+  ArchivoDocumento,
+  MovimientoBaja,
+  PasoDocumento,
+  TipoDocumento,
 } from '@/types/supabase';
 import { siguienteEstado } from '@/lib/constantes';
 import { RESUMEN_VACIO, type ResumenUnidad } from '@/lib/fases';
@@ -25,12 +32,13 @@ import { RESUMEN_VACIO, type ResumenUnidad } from '@/lib/fases';
 // UNIDADES
 // =============================================================================
 
-/** Lista las unidades del taller (sin las de pérdida total), más recientes primero. */
+/** Lista las unidades del taller (sin las dadas de baja ni en PT), más recientes primero. */
 export async function getUnidades(): Promise<Unidad[]> {
   const { data, error } = await supabase
     .from('unidades')
     .select('*')
     .is('pt_fecha', null)
+    .is('baja_fecha', null)
     .order('fecha_ingreso', { ascending: false })
     .order('created_at', { ascending: false });
 
@@ -89,33 +97,62 @@ export async function actualizarUnidad(id: string, cambios: UnidadUpdate): Promi
   return data;
 }
 
-/** Unidades enviadas a pérdida total (PT), las más recientes primero. */
-export async function getUnidadesPT(): Promise<Unidad[]> {
+/** Unidades dadas de baja o en pérdida total (PT), las más recientes primero. */
+export async function getUnidadesDeBaja(): Promise<Unidad[]> {
   const { data, error } = await supabase
     .from('unidades')
     .select('*')
-    .not('pt_fecha', 'is', null)
-    .order('pt_fecha', { ascending: false });
+    .or('pt_fecha.not.is.null,baja_fecha.not.is.null')
+    .order('created_at', { ascending: false });
 
   if (error) {
-    console.error('[getUnidadesPT] Error:', error.message);
-    throw new Error(`No se pudieron cargar las unidades en PT: ${error.message}`);
+    console.error('[getUnidadesDeBaja] Error:', error.message);
+    throw new Error(`No se pudieron cargar las unidades de baja: ${error.message}`);
+  }
+  const fecha = (u: Unidad) => u.baja_fecha ?? u.pt_fecha ?? '';
+  return (data ?? []).sort((a, b) => fecha(b).localeCompare(fecha(a)));
+}
+
+/**
+ * Da de baja o manda a PT (en cualquier etapa). La función de la BD exige
+ * justificación y supervisor, y guarda el movimiento en el historial.
+ */
+export async function registrarBaja(unidadId: string, tipo: 'baja' | 'pt', justificacion: string, autorizo: string): Promise<Unidad> {
+  const { data, error } = await supabase.rpc('registrar_baja', {
+    p_unidad: unidadId,
+    p_tipo: tipo,
+    p_justificacion: justificacion,
+    p_autorizo: autorizo,
+  });
+  if (error) {
+    console.error('[registrarBaja] Error:', error.message);
+    throw new Error(error.code === 'P0001' ? error.message : `No se pudo registrar la baja: ${error.message}`);
+  }
+  return data;
+}
+
+/** Regresa la unidad al taller; la justificación queda en el historial. */
+export async function reactivarUnidad(unidadId: string, justificacion: string): Promise<Unidad> {
+  const { data, error } = await supabase.rpc('reactivar_unidad', { p_unidad: unidadId, p_justificacion: justificacion });
+  if (error) {
+    console.error('[reactivarUnidad] Error:', error.message);
+    throw new Error(error.code === 'P0001' ? error.message : `No se pudo reactivar la unidad: ${error.message}`);
+  }
+  return data;
+}
+
+/** Historial de bajas, PT y reactivaciones de una unidad. */
+export async function getMovimientosBaja(unidadId: string): Promise<MovimientoBaja[]> {
+  const { data, error } = await supabase
+    .from('movimientos_baja')
+    .select('*')
+    .eq('unidad_id', unidadId)
+    .order('created_at', { ascending: true });
+  if (error) {
+    console.error('[getMovimientosBaja] Error:', error.message);
+    throw new Error(`No se pudo cargar el historial de bajas: ${error.message}`);
   }
   return data ?? [];
-}
-
-/** Manda la unidad a pérdida total: sale de "Unidades" pero conserva inventario y fotos. */
-export async function marcarPerdidaTotal(id: string, motivo: string | null, registradoPor: string): Promise<Unidad> {
-  return actualizarUnidad(id, {
-    pt_fecha: new Date().toISOString(),
-    pt_motivo: motivo,
-    pt_registrado_por: registradoPor,
-  });
-}
-
-/** Regresa una unidad de PT a "Unidades" (p. ej. si se marcó por error). */
-export async function restaurarUnidad(id: string): Promise<Unidad> {
-  return actualizarUnidad(id, { pt_fecha: null, pt_motivo: null, pt_registrado_por: null });
 }
 
 /**
@@ -148,12 +185,13 @@ export async function getHistorialEstados(unidadId: string): Promise<HistorialEs
  * tarea le falta a cada una (dashboard). Trae solo columnas mínimas.
  */
 export async function getResumenUnidades(): Promise<Map<string, ResumenUnidad>> {
-  const [fotos, inventarios, etiquetas] = await Promise.all([
+  const [fotos, inventarios, etiquetas, documentos] = await Promise.all([
     supabase.from('fotografias_unidad').select('unidad_id, etapa'),
     supabase.from('inventarios_ingreso').select('unidad_id'),
     supabase.from('etiquetas_qr_rastreo').select('unidad_id, estado'),
+    supabase.from('documentos_unidad').select(COLUMNAS_RESUMEN_DOC),
   ]);
-  const error = fotos.error ?? inventarios.error ?? etiquetas.error;
+  const error = fotos.error ?? inventarios.error ?? etiquetas.error ?? documentos.error;
   if (error) {
     console.error('[getResumenUnidades] Error:', error.message);
     throw new Error(`No se pudo calcular el avance de las unidades: ${error.message}`);
@@ -171,8 +209,11 @@ export async function getResumenUnidades(): Promise<Map<string, ResumenUnidad>> 
     r.qrTotal++;
     if (q.estado === 'Colocada') r.qrColocados++;
   });
+  documentos.data?.forEach((d) => de(d.unidad_id).documentos.push(d));
   return resumen;
 }
+
+const COLUMNAS_RESUMEN_DOC = 'unidad_id, tipo, firmado_at, escaneado_at, cargado_sistema_at, cargado_z_at';
 
 // =============================================================================
 // INVENTARIO + DAÑOS (flujo combinado)
@@ -516,6 +557,164 @@ export async function moverEtiquetaQR(id: string, taller: string, ubicacionRack:
   if (error) {
     console.error('[moverEtiquetaQR] Error:', error.message);
     throw new Error(`No se pudo mover la etiqueta QR: ${error.message}`);
+  }
+  return data;
+}
+
+// =============================================================================
+// CHECKLIST DOCUMENTAL (tablas documentos_unidad + archivos_documento,
+// archivos en el almacenamiento privado "documentos-unidad")
+// =============================================================================
+
+/** Documentos de una unidad con sus archivos (los más recientes primero). */
+export async function getDocumentos(unidadId: string): Promise<DocumentoConArchivos[]> {
+  const { data, error } = await supabase
+    .from('documentos_unidad')
+    .select('*, archivos_documento(*)')
+    .eq('unidad_id', unidadId)
+    .overrideTypes<DocumentoConArchivos[], { merge: false }>();
+  if (error) {
+    console.error('[getDocumentos] Error:', error.message);
+    throw new Error(`No se pudieron cargar los documentos: ${error.message}`);
+  }
+  return (data ?? []).map((d) => ({
+    ...d,
+    archivos_documento: [...d.archivos_documento].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+  }));
+}
+
+/** Estado del checklist de todas las unidades (para avance y filtro "con faltantes"). */
+export async function getResumenDocumentos(): Promise<Pick<DocumentoUnidad, 'unidad_id' | 'tipo' | 'firmado_at' | 'escaneado_at' | 'cargado_sistema_at' | 'cargado_z_at'>[]> {
+  const { data, error } = await supabase.from('documentos_unidad').select(COLUMNAS_RESUMEN_DOC);
+  if (error) {
+    console.error('[getResumenDocumentos] Error:', error.message);
+    throw new Error(`No se pudo cargar el avance documental: ${error.message}`);
+  }
+  return data ?? [];
+}
+
+function errorDocumento(origen: string, error: { code?: string; message: string }): never {
+  console.error(`[${origen}] Error:`, error.message);
+  // P0001 = regla del checklist en la BD: su mensaje ya está en español.
+  throw new Error(error.code === 'P0001' ? error.message : `No se pudo actualizar el documento: ${error.message}`);
+}
+
+/** Crea el registro del documento si no existe y lo devuelve. */
+async function asegurarDocumento(unidadId: string, tipo: TipoDocumento): Promise<DocumentoUnidad> {
+  const nuevo: DocumentoUnidadInsert = { unidad_id: unidadId, tipo };
+  const { data, error } = await supabase
+    .from('documentos_unidad')
+    .upsert(nuevo, { onConflict: 'unidad_id,tipo', ignoreDuplicates: false })
+    .select()
+    .single();
+  if (error) errorDocumento('asegurarDocumento', error);
+  return data;
+}
+
+async function actualizarDocumento(id: string, cambios: Partial<DocumentoUnidadInsert>): Promise<void> {
+  const { error } = await supabase.from('documentos_unidad').update(cambios).eq('id', id);
+  if (error) errorDocumento('actualizarDocumento', error);
+}
+
+/** Marca o desmarca un paso (firmado, escaneado, cargado…) con fecha y usuario. */
+export async function marcarPasoDocumento(unidadId: string, tipo: TipoDocumento, paso: PasoDocumento, hecho: boolean, usuario: string) {
+  const doc = await asegurarDocumento(unidadId, tipo);
+  await actualizarDocumento(doc.id, {
+    [`${paso}_at`]: hecho ? new Date().toISOString() : null,
+    [`${paso}_por`]: hecho ? usuario : null,
+  });
+}
+
+/**
+ * Áreas que firmaron el costo-beneficio. Con las 7 queda firmado (fecha y
+ * usuario); si se quita un área, se quita también la firma.
+ */
+export async function firmarAreasCostoBeneficio(unidadId: string, areas: string[], todas: boolean, usuario: string) {
+  const doc = await asegurarDocumento(unidadId, 'costo_beneficio');
+  await actualizarDocumento(doc.id, {
+    areas_firmadas: areas,
+    firmado_at: todas ? (doc.firmado_at ?? new Date().toISOString()) : null,
+    firmado_por: todas ? (doc.firmado_por ?? usuario) : null,
+  });
+}
+
+/**
+ * Sube el archivo (PDF o foto) al almacenamiento privado y lo registra. Al
+ * adjuntarlo, el documento queda marcado como escaneado si aún no lo estaba.
+ */
+export async function subirArchivoDocumento({
+  unidadId,
+  tipo,
+  file,
+  origen,
+  paginas,
+  usuario,
+}: {
+  unidadId: string;
+  tipo: TipoDocumento;
+  file: File;
+  origen: 'escaner' | 'archivo';
+  paginas?: number;
+  usuario: string;
+}): Promise<void> {
+  const doc = await asegurarDocumento(unidadId, tipo);
+  const nombre = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_');
+  const ruta = `${unidadId}/${tipo}/${Date.now()}-${nombre}`;
+
+  const { error: errorSubida } = await supabase.storage.from(BUCKET_DOCUMENTOS).upload(ruta, file, {
+    upsert: false,
+    contentType: file.type || 'application/octet-stream',
+  });
+  if (errorSubida) {
+    console.error('[subirArchivoDocumento] Error de Storage:', errorSubida.message);
+    throw new Error(`No se pudo subir el archivo: ${errorSubida.message}`);
+  }
+
+  const { error: errorRegistro } = await supabase.from('archivos_documento').insert({
+    documento_id: doc.id,
+    ruta_storage: ruta,
+    nombre: file.name,
+    mime: file.type || 'application/octet-stream',
+    peso_kb: Math.max(1, Math.round(file.size / 1024)),
+    paginas: paginas ?? null,
+    origen,
+    subido_por: usuario,
+  });
+  if (errorRegistro) {
+    // No dejamos el archivo huérfano en Storage.
+    await supabase.storage.from(BUCKET_DOCUMENTOS).remove([ruta]);
+    errorDocumento('subirArchivoDocumento', errorRegistro);
+  }
+
+  if (!doc.escaneado_at) {
+    await actualizarDocumento(doc.id, { escaneado_at: new Date().toISOString(), escaneado_por: usuario });
+  }
+}
+
+/** Enlace temporal (10 min) para abrir un archivo del almacenamiento privado. */
+export async function urlArchivoDocumento(ruta: string): Promise<string> {
+  const { data, error } = await supabase.storage.from(BUCKET_DOCUMENTOS).createSignedUrl(ruta, 600);
+  if (error || !data) {
+    console.error('[urlArchivoDocumento] Error:', error?.message);
+    throw new Error(`No se pudo abrir el archivo: ${error?.message}`);
+  }
+  return data.signedUrl;
+}
+
+/** Borra un archivo; la BD lo impide si es el único de un documento escaneado o cargado. */
+export async function eliminarArchivoDocumento(archivo: ArchivoDocumento): Promise<void> {
+  const { error } = await supabase.from('archivos_documento').delete().eq('id', archivo.id);
+  if (error) errorDocumento('eliminarArchivoDocumento', error);
+  const { error: errorStorage } = await supabase.storage.from(BUCKET_DOCUMENTOS).remove([archivo.ruta_storage]);
+  if (errorStorage) console.warn('[eliminarArchivoDocumento] Archivo no borrado de Storage:', errorStorage.message);
+}
+
+/** Descarga el binario de un archivo privado (para el paquete de la carpeta Z). */
+export async function descargarArchivoDocumento(ruta: string): Promise<Blob> {
+  const { data, error } = await supabase.storage.from(BUCKET_DOCUMENTOS).download(ruta);
+  if (error || !data) {
+    console.error('[descargarArchivoDocumento] Error:', error?.message);
+    throw new Error(`No se pudo descargar ${ruta}`);
   }
   return data;
 }

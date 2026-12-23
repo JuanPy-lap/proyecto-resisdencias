@@ -1,4 +1,6 @@
-import type { FotografiaUnidad } from '@/types/supabase';
+import type { DocumentoConArchivos, FotografiaUnidad } from '@/types/supabase';
+import { descargarArchivoDocumento } from '@/services/api';
+import { infoDocumento } from '@/lib/documentos';
 
 /**
  * Descarga todas las fotos de una unidad en un ZIP organizado por etapa:
@@ -32,4 +34,30 @@ export async function descargarExpedienteZip(
 
   const contenido = await zip.generateAsync({ type: 'blob' });
   saveAs(contenido, `${unidadEco}_expediente.zip`);
+}
+
+/**
+ * Paquete para la carpeta Z: todos los archivos del checklist documental con
+ * nombre estándar (C-2499_CostoBeneficio_2026-12-22.pdf), listos para arrastrar.
+ * El navegador no puede escribir en una carpeta de red, por eso se descarga.
+ */
+export async function descargarPaqueteZ(
+  cono: string,
+  documentos: DocumentoConArchivos[],
+  alProgresar?: (hechas: number, total: number) => void
+) {
+  const [{ default: JSZip }, { saveAs }] = await Promise.all([import('jszip'), import('file-saver')]);
+  const zip = new JSZip();
+  const archivos = documentos.flatMap((d) =>
+    [...d.archivos_documento]
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((a, i, todos) => ({ a, tipo: d.tipo, sufijo: todos.length > 1 ? `_${i + 1}` : '' }))
+  );
+  let hechas = 0;
+  for (const { a, tipo, sufijo } of archivos) {
+    const extension = a.nombre.includes('.') ? a.nombre.split('.').pop() : a.mime.split('/').pop();
+    zip.file(`${cono}_${infoDocumento(tipo).archivo}_${a.created_at.slice(0, 10)}${sufijo}.${extension}`, await descargarArchivoDocumento(a.ruta_storage));
+    alProgresar?.(++hechas, archivos.length);
+  }
+  saveAs(await zip.generateAsync({ type: 'blob' }), `${cono}_documentos_carpeta_Z.zip`);
 }
