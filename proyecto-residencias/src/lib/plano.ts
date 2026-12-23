@@ -51,7 +51,8 @@ export const AREAS_PLANO: AreaPlano[] = [
   { id: 'raulillo', nombre: 'Taller Raulillo', corto: 'Raulillo', tipo: 'taller', zona: N, x: 700, y: 14, w: 65, h: 106 },
   { id: 'luperco', nombre: 'Taller Luperco', corto: 'Luperco', tipo: 'taller', zona: N, x: 765, y: 14, w: 73, h: 70, porConfirmar: true },
   { id: 'hugo-zamora', nombre: 'Taller Hugo Zamora', corto: 'HZ', tipo: 'taller', zona: N, x: 838, y: 14, w: 73, h: 70, alias: ['HZ', 'HUGO'] },
-  { id: 'mello', nombre: 'Taller Mello', corto: 'Mello', tipo: 'taller', zona: N, x: 911, y: 14, w: 74, h: 70, porConfirmar: true },
+  // Antes "Mello": el alias mantiene en el mapa los QR que ya se guardaron con ese nombre.
+  { id: 'meño', nombre: 'Taller Meño', corto: 'Meño', tipo: 'taller', zona: N, x: 911, y: 14, w: 74, h: 70, porConfirmar: true, alias: ['MELLO'] },
 
   // --- Ala poniente (de arriba hacia abajo) ---------------------------------
   { id: 'pinturas', nombre: 'Pinturas', corto: 'Pinturas', tipo: 'pintura', zona: P, x: 28, y: 166, w: 90, h: 44, alias: ['PINTURA'] },
